@@ -1,6 +1,6 @@
 {
   "name": "obsidian-dice-table",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Dice Table - roll and save random result sets from Markdown dice tables",
   "main": "main.js",
   "scripts": {
@@ -19,6 +19,6 @@
   "overrides": {
     "fast-uri": "4.2.3",
     "moment": "2.31.0",
-    "minimatch": "11.0.8"
+    "minimatch": "11.0.21"
   }
 }

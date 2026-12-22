@@ -29,6 +29,8 @@ export interface DiceTableSettings {
 	chainWrap: "paren" | "bracket" | "none";
 	/** 链式引用拼接：分隔符号（预设 colon/dash/none，或自定义字符串） */
 	chainSep: string;
+	/** 占位符多词（`{池×3}`）的分隔符（默认「、」） */
+	placeholderSep: string;
 	/** 摇骰历史（持久化，阿麦 2026-10-23：最多 20 组，重启 Obsidian 后仍在） */
 	history: HistoryEntry[];
 }
@@ -47,6 +49,7 @@ export const DEFAULT_SETTINGS: DiceTableSettings = {
 	noteWriteMode: "cursor",
 	chainWrap: "paren",
 	chainSep: "colon",
+	placeholderSep: "、",
 	history: [],
 };
 
@@ -82,6 +85,7 @@ export class DiceTableSettingTab extends PluginSettingTab {
 		if (key === "multiSaveMode" || key === "noteWriteMode" || key === "chainWrap" || key === "chainSep") {
 			this.update();
 		}
+		if (key === "placeholderSep") this.update();
 	}
 
 	/**
@@ -205,6 +209,16 @@ export class DiceTableSettingTab extends PluginSettingTab {
 					key: "chainSep",
 					options: { colon: t("optColon"), dash: t("optDash"), none: t("optNoSep") },
 					defaultValue: DEFAULT_SETTINGS.chainSep,
+				},
+			},
+			{
+				name: t("sPlaceholderSep"),
+				desc: t("sPlaceholderSepDesc"),
+				control: {
+					type: "text",
+					key: "placeholderSep",
+					placeholder: "、",
+					defaultValue: DEFAULT_SETTINGS.placeholderSep,
 				},
 			},
 			{

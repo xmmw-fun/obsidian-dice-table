@@ -1,7 +1,7 @@
 # Dice Table — Complete User Manual
 
-> Applies to: 1.5.1+ ｜ Plugin ID: `dice-table` ｜ Marketplace: https://community.obsidian.md/plugins/dice-table
-> Updated: 2026-11-12
+> Applies to: 1.7.0+ ｜ Plugin ID: `dice-table` ｜ Marketplace: https://community.obsidian.md/plugins/dice-table
+> Updated: 2026-12-22
 
 ---
 
@@ -52,22 +52,22 @@ Add `×N` to the end of an **H2 heading** to draw N results from that pool:
 
 | You write | Effect |
 |-----------|--------|
-| `## Loot ×3` | Draw **3** results, **without repeats** (default) |
+| `## Loot ×3` | Draw **3** results, **without repeats** (default; reshuffles automatically when the bank runs out) |
 | `## Loot *3` | Same — `*` works too |
 | `## Loot x3` / `X3` | Same — lower/upper `x` also work (you never have to hunt for the `×` key) |
 | `## Weather` (no marker) | Draw 1 result (default) |
 
-**Allowing repeats**: put the marker **directly after the number, with no space**:
+**Three modes** (since 1.7, the same syntax as the `{pool}` placeholder): put the marker **directly after the number, with no space**:
 
 | You write | Effect |
 |-----------|--------|
 | `## Encounters ×3重复` | Draw 3, repeats allowed (Chinese marker) |
-| `## Encounters ×3repeat` | Same (English marker, case-insensitive) |
-| `## Encounters ×3r` | Same (short form) |
+| `## Encounters ×3repeat` / `×3r` / `×3~` | Same (English short form, `~` also works) |
+| `## Encounters ×3!` / `×3！` | Draw 3 with a **fixed value** (rolled once, all 3 identical) |
 
-⚠️ A space breaks it: `×3 重复` and `X2 repeat` are **not** recognised and are treated as part of the pool name.
+⚠️ A space breaks it: `×3 重复`, `X2 repeat` and `×3 !` are **not** recognised and are treated as part of the pool name.
 
-**Not enough faces:** if you write `×5` but the pool only has 2 faces, you get all 2 — no error, no empty result.
+**Not enough faces:** if you write `×5` but the pool only has 2 faces, the bank is put back and reshuffled automatically (with a single notice) — you still get 5 results.
 
 **Re-rolling a multi-select pool:** the ↻ button next to a result re-rolls the **whole group** (all 3 entries change together), while other pools stay untouched.
 
@@ -91,7 +91,7 @@ With the table above the real odds are **Common 6.25% / Rare 31.25% / Legendary 
 Rules:
 - no `^N` means weight 1 (ordinary);
 - `^1` is the same as no marker; `^0` or a malformed marker (no digits, or `^` in the middle of the text) safely falls back to weight 1 — no error;
-- weights work with multi-select pools too: `×3` samples without repeats by weight, `×3repeat` draws each result independently by weight.
+- weights work with multi-select pools too: `×3` samples without repeats by weight, `×3repeat`/`×3~` draws each result independently by weight, and `×3!` rolls once and repeats that value.
 
 ---
 
@@ -277,7 +277,7 @@ Three rules:
 
 1. **Ranges use the tilde `~`** — the dash `-` already means "face" in this syntax, so it cannot double as a range separator; the tilde handles negatives naturally (`-10~10`);
 2. **Integers by default**; for decimals either write the bounds with decimal points (`1.00~9.00` → 2 places, `0.5~1.5` → 1 place) or state `小数N位` explicitly (the explicit marker wins);
-3. **"Roll N at once" reuses `×N`, without repeats by default** — add `r` / `repeat` / `重复` to allow duplicates (same rule as pool multi-select: one syntax to remember).
+3. **"Roll N at once" reuses `×N`, without repeats by default** — add `~` / `r` / `repeat` / `重复` to allow duplicates, or `!` for a fixed value (same rule as pool multi-select and placeholders: one syntax to remember).
 
 Number pools save, write to notes, export as images, land in history and re-roll singly exactly like ordinary pools; every number in the range is equally likely, so `^N` weights mean nothing for a number pool (ignored if written).
 
@@ -303,7 +303,7 @@ If `## Loot 1~5` has faces underneath, the range no longer makes it a number poo
 - Key
 ```
 
-Each roll gives 1~5 entries, **without repeats**; if the pool has fewer faces you get all of them. If `×N` is also written, the range wins. With **no faces**, it stays a number pool (previous section).
+Each roll gives 1~5 entries, **without repeats**; if the pool runs out it is reshuffled automatically (with a single notice). If `×N` is also written, the range wins. With **no faces**, it stays a number pool (previous section).
 
 ---
 
@@ -333,8 +333,28 @@ Write `{pool name}` inside a face and the plugin fills it with a random word fro
 | `{[[File#Pool]]}`, `{[text](file.md#Pool)}` | Cross-document — same rules as `->` references (a `\|alias` is stripped) |
 | `{X#Y}` (e.g. `{Skill library#Skill}`) | Looks for pool `Y` under H1 `X` **in the current document only** (tightened by 阿麦 on 2026-11-12: placeholders follow the same cross-file rules as `->`) |
 | `{Strength}` (a number pool) | Fills a number from the range |
-| Same placeholder appears twice | Rolled **once per roll** — every occurrence gets the same word |
+| Same placeholder appears twice | See **three modes** below (by default no-repeat; reshuffles when the bank runs out) |
 | `{Colour}` (no such pool / empty pool) | Kept literally as `{Colour}`, plus a notice after the roll — typos are visible immediately |
+
+### Three modes (since 1.7): the same syntax as ×N
+
+Placeholders `{pool}` and pool titles `## Pool ×N` share **one three-state syntax**, and the default is always **no-repeat**:
+
+| Mode | Placeholder | Multi-word | ×N pool title |
+|------|-------------|------------|---------------|
+| No-repeat (default) | `{Color}` | `{Color×3}` | `## Pool ×3` |
+| Repeatable | `{Color~}` | `{Color×3~}` | `## Pool ×3~` |
+| Fixed value | `{Color!}` | `{Color×3!}` | `## Pool ×3!` |
+
+- **Meaning**: no-repeat = one drawn per occurrence within the unit; repeatable = every occurrence rolls independently and may repeat; fixed value = rolled once per unit and shared by every occurrence.
+- **Full-width and half-width both work**: `~` ＝ `～`; `!` ＝ `！`.
+- **Multipliers and aliases**: `×` / `x` / `X` / `*` all work; `重复` / `repeat` / `r` ＝ repeatable; markers must touch the number (a space breaks them).
+- **Multi-word separator**: `{Color×3}` draws 3 words, joined by the "Placeholder multi-word separator" setting (default `、`).
+- The suffix goes at the very end of the reference: `{[[File#Pool]]~}`, `{[text](file.md#Pool)~}`, `{[[Color|alias]]~}` all work (the alias is stripped before the suffix is checked).
+- **No-repeat running out**: once every face is used, the bank is automatically put back (its used set is cleared) and drawing continues from the full pool, with a single notice.
+- **Cross-file works the same**: `{[[lib.md#Color]]~}` uses the exact same implementation as a local `{Color~}`.
+- **Consumption scope**: **each face line is independent** — within one face, same-named placeholders in no-repeat mode draw without replacement; different faces and pools don't affect each other (revised 2026-12-22 after testing: the old version shared consumption across the whole top-level roll, so a 4-face pool got crowded out by other pools and reported "ran out" even when 3 were enough, then repeated after reshuffling; now aligned with ×N's "no repeats within one call").
+- **Result-row reuse**: only the fixed-value mode reuses the value already rolled for the result row (so one noun has one value per result); no-repeat and repeatable never reuse it, otherwise the result row would "lock" the placeholder in the sentence.
 
 Three notes:
 
@@ -457,4 +477,4 @@ And one with a **random subset of pools** (`×3` on the H1 line, compact syntax 
 ```
 
 - Each roll draws 3 random dimensions (without repeats), and one face from each;
-- Want repeats allowed? Change the H1 to `# Scene card ×3重复`.
+- Want repeats allowed? Change the H1 to `# Scene card ×3重复` or `# Scene card ×3~`; for a fixed value use `# Scene card ×3!`.

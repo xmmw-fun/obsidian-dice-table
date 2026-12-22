@@ -385,6 +385,8 @@ private makeResolver(): RefResolver {
 	};
 	// 解析失败收集（阿麦 10-23：摇完统一提示，避免用户不知道引用没生效）
 	const missed: string[] = [];
+	// 不重复词库抽空收集（阿麦 2026-12-21，1.7：抽空自动放回重抽，摇完提示一次）
+	const consumed: string[] = [];
 	return {
 		resolveDice: findDice,
 		resolvePool: (t) => defaultResolvePool(t, findPool, findDice),
@@ -392,6 +394,10 @@ private makeResolver(): RefResolver {
 			if (!missed.includes(target)) missed.push(target);
 		},
 		missed,
+		onConsumed: (poolName) => {
+			if (!consumed.includes(poolName)) consumed.push(poolName);
+		},
+		consumed,
 	};
 }
 
@@ -636,6 +642,7 @@ private makeResolver(): RefResolver {
 		this.lastResult = rollDiceFull(this.currentDice, resolver, fmt, {
 			showReferencedPools: this.plugin.settings.showReferencedPools,
 			hideTitles: this.referencedTitles(this.currentDice, resolver),
+			placeholderSep: this.plugin.settings.placeholderSep || "、",
 		});
 		this.noteMissed(resolver);
 		this.pushHistory();
@@ -664,8 +671,20 @@ private makeResolver(): RefResolver {
 	/** 摇骰后有引用没解析到时提示（阿麦 10-23：写错链接要让人知道，别静默出空结果） */
 	private noteMissed(resolver: RefResolver): void {
 		const missed = resolver.missed;
-		if (!missed || missed.length === 0) return;
-		new Notice(`${t("refMissNotice")}\n${missed.map((m) => `· ${m}`).join("\n")}`, 8000);
+		if (missed && missed.length > 0) {
+			new Notice(`${t("refMissNotice")}\n${missed.map((m) => `· ${m}`).join("\n")}`, 8000);
+		}
+		this.noteConsumed(resolver);
+	}
+
+	/** 不重复词库抽空提示（阿麦 2026-12-21，1.7：自动放回重抽了，告知一次） */
+	private noteConsumed(resolver: RefResolver): void {
+		const consumed = resolver.consumed;
+		if (!consumed || consumed.length === 0) return;
+		new Notice(
+			`${t("consumedNotice")}\n${consumed.map((m) => `· ${m}`).join("\n")}`,
+			8000
+		);
 	}
 
 	/** 单项单独重摇：只重摇该项（含其子池与实例整组重摇），其余项不动 */
@@ -677,7 +696,7 @@ private makeResolver(): RefResolver {
 	private onRerollItem(item: ResultItem): void {
 		const resolver = this.makeResolver();
 		const fmt = this.chainFormat();
-		const ctx = createRollContext(resolver, fmt);
+		const ctx = createRollContext(resolver, fmt, this.plugin.settings.placeholderSep || "、");
 		const fresh = rollPoolFull(item.pool, resolver, fmt, 0, ctx);
 		// 补填占位符（阿麦 10-30 实测：重摇后 {颜色} 会原样露出）；一次重摇＝一个单元
 		applyPlaceholders([fresh], ctx);
@@ -699,7 +718,7 @@ private makeResolver(): RefResolver {
 		if (!inst) return;
 		const resolver = this.makeResolver();
 		const fmt = this.chainFormat();
-		const ctx = createRollContext(resolver, fmt);
+		const ctx = createRollContext(resolver, fmt, this.plugin.settings.placeholderSep || "、");
 		const targetDice = item.pool.ref ? resolver.resolveDice(item.pool.ref) : null;
 		let items: ResultItem[];
 		if (targetDice) {

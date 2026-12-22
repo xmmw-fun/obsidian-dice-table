@@ -5,12 +5,20 @@
 //   ### H3 = 子池 （挂在 H2 下的次级池，只在结果里分层呈现，不单独可选）
 //   - 条目 = 面
 // 面可带权重：`- 条目 ^2` = 被抽中概率 ×2
-// 池可带多选：`## 池 ×3` = 一次摇 3 条（默认不重复；`×3重复`/`*3r`/`X3repeat` 允许重复）
+// 池可带多选：`## 池 ×3` = 一次摇 3 条（三态见 DrawMode：默认不重复；`×3~` 可重复；`×3!` 固定同值）
 // 紧凑写法：`## 池｜面1｜面2` 或 `### 子池｜面1｜面2`（全角｜分隔，与标准写法可混用）
 // 池引用（结构复用）：`## 角色 ×3 -> 属性集` —— 属性集是另一套骰子（H1），单点定义、改一处全局生效
 // 链式引用（结果深化）：`- 魔法物品 -> 稀有度` —— 命中该面后继续摇指定池，结果按设置拼接
 // 随机数字池（阿麦 2026-10-23 拍板，#10）：`## 力量 1~100` = 摇 1~100 随机整数（波浪号，端点含；
-//   `小数N位` 指定小数位数；`×N` 一次摇 N 个且**默认不重复**，要重复加 `r`/`重复`/`repeat`）
+//   `小数N位` 指定小数位数；`×N` 一次摇 N 个且**默认不重复**，要重复加 `~`/`重复`/`r`）
+
+/**
+ * 抽取三态（阿麦 2026-12-21 统一：占位符与 ×N 同一套）：
+ * - noRepeat：不重复（消耗式，默认）——抽走一个少一个；抽空自动放回＋提示
+ * - repeat　：可重复（独立随机）——每次独立抽，可能重复
+ * - fixed　 ：固定同值——只摇一次，N 条都用同一个
+ */
+export type DrawMode = "noRepeat" | "repeat" | "fixed";
 
 export interface Face {
 	/** 面的文本（已剥掉 ^N 权重标记与 -> 引用标记） */
@@ -36,8 +44,8 @@ export interface Pool {
 	faces: Face[];
 	/** 一次摇几条（默认 1；`## 池 ×3` 即摇 3 条） */
 	count: number;
-	/** 是否允许重复（默认 false） */
-	allowRepeat: boolean;
+	/** 抽取三态（默认 noRepeat＝不重复；`×3~` 可重复；`×3!` 固定同值） */
+	mode: DrawMode;
 	/** 子池（H3）；为空表示普通池 */
 	subPools: Pool[];
 	/** 池引用目标（`## 池 -> 目标`）；为空表示普通池 */
@@ -52,8 +60,8 @@ export interface Dice {
 	pools: Pool[];
 	/** 池级随机（阿麦 2026-10-22，#12/#13）：每摇随机抽 N 个池；0＝不随机（全摇） */
 	randomPoolCount: number;
-	/** 池级随机是否允许同一池被重复抽中（#13，`×N重复`） */
-	randomPoolRepeat: boolean;
+	/** 池级随机的抽取三态（默认 noRepeat；`# 骰子 ×3~` 可重复；`×3!` 固定同值） */
+	randomPoolMode: DrawMode;
 }
 
 /** 骰子文件解析结果 */
@@ -94,7 +102,7 @@ export function parseTable(text: string): ParsedTable {
 				title: parsed.title,
 				pools: [],
 				randomPoolCount: parsed.randomPoolCount,
-				randomPoolRepeat: parsed.randomPoolRepeat,
+				randomPoolMode: parsed.randomPoolMode,
 			};
 			currentPool = null;
 			currentH2 = null;
@@ -135,18 +143,18 @@ export function parseTable(text: string): ParsedTable {
  * 解析 H1 骰子标题：`# 场景卡 ×3` / `# 场景卡 ×3重复`（阿麦 2026-10-22 拍板，#12/#13）。
  * **语法与 H2 的 ×N 完全同一套**——用户只记一个语法：写在 H2 行＝一个池摇 N 条面，
  * 写在 H1 行＝一次摇随机 N 个池。无标记 = 每次全摇（randomPoolCount=0）。
- * 「重复」/`repeat`/`r` 允许同一池被重复抽中（不空格紧跟数字，同 H2 规则）。
+ * 「重复」/`repeat`/`r` 允许同一池被重复抽中；2026-12-21 起 `~` 等价可重复、`!` 固定同值（紧贴数字，同 H2 规则）。
  */
-export function parseDiceTitle(raw: string): { title: string; randomPoolCount: number; randomPoolRepeat: boolean } {
-	const m = /^(?<name>.*?)\s*[×xX*]\s*(?<n>\d+)(?<rep>重复|repeat|r)?\s*$/i.exec(raw);
+export function parseDiceTitle(raw: string): { title: string; randomPoolCount: number; randomPoolMode: DrawMode } {
+	const m = /^(?<name>.*?)\s*[×xX*]\s*(?<n>\d+)(?<mark>重复|repeat|r|[~～!！])?\s*$/i.exec(raw);
 	if (m?.groups) {
 		return {
 			title: m.groups.name.trim(),
 			randomPoolCount: Math.max(1, parseInt(m.groups.n, 10)),
-			randomPoolRepeat: !!m.groups.rep,
+			randomPoolMode: modeOfMark(m.groups.mark),
 		};
 	}
-	return { title: raw.trim(), randomPoolCount: 0, randomPoolRepeat: false };
+	return { title: raw.trim(), randomPoolCount: 0, randomPoolMode: "noRepeat" };
 }
 
 /**
@@ -178,13 +186,13 @@ function parsePoolTitle(raw: string): Pool {
 
 	// 拆随机数字区间（阿麦 2026-10-23，#10）：`名 1~100 [小数N位]`，负数 `-10~10`
 	const { title: afterRange, range } = extractNumberRange(title);
-	const { title: cleanTitle, count, allowRepeat } = parseCountMarks(afterRange);
+	const { title: cleanTitle, count, mode } = parseCountMarks(afterRange);
 
 	return {
 		title: cleanTitle,
 		faces: inlineFaces.map((s) => parseFace(s)),
 		count,
-		allowRepeat,
+		mode,
 		subPools: [],
 		ref,
 		numberRange: range,
@@ -217,25 +225,70 @@ function extractNumberRange(raw: string): { title: string; range: NumberRange | 
 }
 
 /**
- * 解析标题尾部的 ×N 多选标记。
- * 写法（阿麦拍板）：`×3`＝摇 3 条；兼容 `*3`、`x3`、`X3`；
- * 默认不重复；允许重复＝数字后**不空格**直接接「重复」/`repeat`/`r`（不分大小写）。
- * 空格一律不加：`×3 重复`、`×3 repeat` 这类带空格的写法不认（防止混乱）。
+ * 把 ×N 后的标记字符转成三态（阿麦 2026-12-21 统一）：
+ * `重复`/`repeat`/`r` 或 `~`/`～` ＝可重复；`!`/`！` ＝固定同值；空 ＝不重复。
  */
-function parseCountMarks(raw: string): { title: string; count: number; allowRepeat: boolean } {
-	const repeat = /^(?<name>.*?)\s*[×xX*]\s*(?<n>\d+)(?:重复|repeat|r)\s*$/i.exec(raw);
-	if (repeat?.groups) {
+function modeOfMark(mark: string | undefined): DrawMode {
+	if (!mark) return "noRepeat";
+	if (mark === "~" || mark === "～" || /^(重复|repeat|r)$/i.test(mark)) return "repeat";
+	if (mark === "!" || mark === "！") return "fixed";
+	return "noRepeat";
+}
+
+/**
+ * 解析标题尾部的 ×N 多选标记（H2/H3/数字池共用）。
+ * 写法（阿麦拍板）：`×3`＝不重复；`×3~`/`×3～`/`×3重复`/`×3repeat`/`×3r`＝可重复；`×3!`/`×3！`＝固定同值。
+ * 兼容 `*3`、`x3`、`X3`。标记一律**紧贴**数字，带空格不认（防止混乱）。
+ */
+function parseCountMarks(raw: string): { title: string; count: number; mode: DrawMode } {
+	const m = /^(?<name>.*?)\s*[×xX*]\s*(?<n>\d+)(?<mark>重复|repeat|r|[~～!！])?\s*$/i.exec(raw);
+	if (m?.groups) {
 		return {
-			title: repeat.groups.name.trim(),
-			count: Math.max(1, parseInt(repeat.groups.n, 10)),
-			allowRepeat: true,
+			title: m.groups.name.trim(),
+			count: Math.max(1, parseInt(m.groups.n, 10)),
+			mode: modeOfMark(m.groups.mark),
 		};
 	}
-	const plain = /^(?<name>.*?)\s*[×xX*]\s*(?<n>\d+)\s*$/.exec(raw);
-	if (plain?.groups) {
-		return { title: plain.groups.name.trim(), count: Math.max(1, parseInt(plain.groups.n, 10)), allowRepeat: false };
+	return { title: raw, count: 1, mode: "noRepeat" };
+}
+
+/** 占位符解析结果（`{池}` / `{池×3}` / `{池~}` / `{池！}` 共用一套语法） */
+export interface PlaceholderSpec {
+	/** 目标池名（已剥掉 ×N、`~/！` 标记与 `[[目标|别名]]` 的别名） */
+	target: string;
+	/** 一次摇几个词（默认 1；`{池×3}` 即 3） */
+	count: number;
+	/** 抽取三态（默认 noRepeat＝不重复；`~`＝可重复；`!`＝固定同值） */
+	mode: DrawMode;
+}
+
+/**
+ * 解析占位符内部文本（阿麦 2026-12-21 统一：与 ×N 同一套语法）：
+ * - 先剥末尾 `~`/`～`（可重复）或 `!`/`！`（固定同值）；
+ * - 再剥尾部 ×N（`×`/`x`/`X`/`*` 都认；`重复`/`repeat`/`r` ＝可重复，紧贴数字）；
+ * - 最后剥 Obsidian 链接的 `|别名`（保留 `[[]]`，补回 `]]`）。
+ */
+export function parsePlaceholderSpec(raw: string): PlaceholderSpec {
+	let inner = raw.trim();
+	let mode: DrawMode = "noRepeat";
+	const last = inner.slice(-1);
+	if (last === "~" || last === "～") {
+		mode = "repeat";
+		inner = inner.slice(0, -1).trim();
+	} else if (last === "!" || last === "！") {
+		mode = "fixed";
+		inner = inner.slice(0, -1).trim();
 	}
-	return { title: raw, count: 1, allowRepeat: false };
+	let target = inner;
+	let count = 1;
+	const m = /^(.*?)\s*[×xX*]\s*(\d+)(重复|repeat|r)?\s*$/i.exec(inner);
+	if (m) {
+		target = m[1].trim();
+		count = Math.max(1, parseInt(m[2], 10));
+		if (m[3] && /^(重复|repeat|r)$/i.test(m[3])) mode = "repeat";
+	}
+	target = target.replace(/\|([^\]]*)\]\]$/, "]]").trim();
+	return { target, count, mode };
 }
 
 /** 解析面：`^N` 权重标记 ＋ `-> 目标` 链式引用标记（目标保留原样，`[[双链]]` 交 view 层解析） */
@@ -267,7 +320,11 @@ export function collectRefTargets(dice: Dice): string[] {
 	const PLACEHOLDER = /\{([^{}\n]+)\}/g;
 	const pushPlaceholders = (text: string): void => {
 		if (!text.includes("{")) return;
-		for (const m of text.matchAll(PLACEHOLDER)) push(m[1]);
+		for (const m of text.matchAll(PLACEHOLDER)) {
+			// 归一化：`{池×3}`/`{池~}`/`{[[文件#池|别名]]}` 都只取目标名（阿麦 2026-12-21）
+			const spec = parsePlaceholderSpec(m[1]);
+			if (spec.target) push(spec.target);
+		}
 	};
 	const walkPool = (p: Pool): void => {
 		if (p.ref) push(p.ref);
@@ -365,7 +422,7 @@ export function allPoolsDeep(dice: Dice[]): Pool[] {
 
 
 /** 按权重随机挑一个下标（cumulative picking） */
-function weightedIndex(weights: number[]): number {
+export function weightedIndex(weights: number[]): number {
 	const total = weights.reduce((a, b) => a + b, 0);
 	let r = Math.random() * total;
 	for (let i = 0; i < weights.length; i++) {
@@ -375,41 +432,62 @@ function weightedIndex(weights: number[]): number {
 	return weights.length - 1;
 }
 
-/** 从单个池里摇出 values（按 count；不重复时按权重不放回抽样，面数不足则给全部） */
-export function rollPoolValues(pool: Pool): string[] {
+/**
+ * 从单个池里摇出 values（三态，阿麦 2026-12-21 统一）：
+ * - noRepeat（默认）：按权重不放回抽样；抽空自动放回＋提示（onConsumed）
+ * - repeat：每次独立按权重摇，可能重复
+ * - fixed：只摇一次，count 条都用同一个
+ */
+export function rollPoolValues(pool: Pool, onConsumed?: (name: string) => void): string[] {
 	if (pool.faces.length === 0) return ["（该池没有可摇的条目）"];
-	const n = Math.min(Math.max(1, pool.count), pool.allowRepeat ? pool.count : pool.faces.length);
-	if (!pool.allowRepeat) {
-		// 不重复：加权不放回抽样（逐次按权重抽、抽中即移除）
-		const items = pool.faces.map((f, i) => ({ i, w: f.weight }));
-		const picked: string[] = [];
-		for (let k = 0; k < n; k++) {
-			const idx = weightedIndex(items.map((it) => it.w));
-			picked.push(pool.faces[items[idx].i].text);
-			items.splice(idx, 1);
+	const n = Math.max(1, pool.count);
+	if (pool.mode === "fixed") {
+		const text = pool.faces[weightedIndex(pool.faces.map((f) => f.weight))].text;
+		return Array<string>(n).fill(text);
+	}
+	if (pool.mode === "repeat") {
+		const out: string[] = [];
+		for (let i = 0; i < n; i++) {
+			out.push(pool.faces[weightedIndex(pool.faces.map((f) => f.weight))].text);
 		}
-		return picked;
+		return out;
 	}
-	// 可重复：每次独立按权重摇
-	const out: string[] = [];
-	for (let i = 0; i < n; i++) {
-		out.push(pool.faces[weightedIndex(pool.faces.map((f) => f.weight))].text);
+	// 不重复：加权不放回抽样（逐次按权重抽、抽中即移除；抽空放回＋提示）
+	const items = pool.faces.map((f, i) => ({ i, w: f.weight }));
+	const picked: string[] = [];
+	for (let k = 0; k < n; k++) {
+		if (items.length === 0) {
+			onConsumed?.(pool.title);
+			for (let i = 0; i < pool.faces.length; i++) items.push({ i, w: pool.faces[i].weight });
+		}
+		const idx = weightedIndex(items.map((it) => it.w));
+		picked.push(pool.faces[items[idx].i].text);
+		items.splice(idx, 1);
 	}
-	return out;
+	return picked;
 }
 
 /**
- * 摇随机数字池（阿麦 2026-10-23，#10，语法定稿）：
+ * 摇随机数字池（阿麦 2026-10-23，#10；2026-12-21 三态统一）：
  * - 整数含两端；小数 toFixed(decimals)（保留指定位数，含尾零如 0.50）；
- * - 默认不重复：区间内不放回抽样；N ≥ 可能取值个数时给全部（对齐 ×N 面不足行为）；
- * - allowRepeat：每次独立摇；
- * - 小数不重复用拒绝采样（区间连续，重复概率低），尝试上限 count×1000 后转独立摇兜底。
+ * - noRepeat（默认）：不放回抽样；要的数量 ≥ 可能取值个数时放回＋提示（onConsumed）；
+ * - repeat：每次独立摇，可能重复；
+ * - fixed：只摇一次，count 个都用同一个；
+ * - 小数不重复用拒绝采样（区间连续，重复概率低），尝试上限 count×1000 后放回转独立摇兜底。
+ * poolName/onConsumed 用于抽空提示（沿用池名）。
  */
-export function rollNumberRange(range: NumberRange, count: number, allowRepeat: boolean): string[] {
+export function rollNumberRange(
+	range: NumberRange,
+	count: number,
+	mode: DrawMode,
+	poolName?: string,
+	onConsumed?: (name: string) => void,
+): string[] {
 	const n = Math.max(1, count);
 	const fmt = (v: number): string => (range.decimals > 0 ? v.toFixed(range.decimals) : String(Math.round(v)));
 	const draw = (): string => fmt(range.min + Math.random() * (range.max - range.min));
-	if (allowRepeat) {
+	if (mode === "fixed") return Array<string>(n).fill(draw());
+	if (mode === "repeat") {
 		const out: string[] = [];
 		for (let i = 0; i < n; i++) out.push(draw());
 		return out;
@@ -417,10 +495,11 @@ export function rollNumberRange(range: NumberRange, count: number, allowRepeat: 
 	if (range.decimals === 0) {
 		const span = range.max - range.min + 1; // 整数可能取值个数
 		if (n >= span) {
-			// 超出可能值个数：给全部（不报错，对齐 ×N 面不足时「给全部」）
-			const all: string[] = [];
-			for (let v = range.min; v <= range.max; v++) all.push(String(v));
-			return all;
+			// 超出可能值个数：放回＋提示，转独立摇（不再「只给全部」）
+			if (poolName) onConsumed?.(poolName);
+			const out: string[] = [];
+			for (let i = 0; i < n; i++) out.push(draw());
+			return out;
 		}
 		// 不放回抽样用 Set 记录已抽值——内存只跟 count 有关，不再按区间长度建数组
 		// （阿麦 10-30：1~10000000 摇 3 个原实现要建一千万个元素的数组，卡 0.2 秒、涨 200MB）
@@ -446,13 +525,14 @@ export function rollNumberRange(range: NumberRange, count: number, allowRepeat: 
 			out.push(s);
 		}
 	}
+	if (out.length < n && poolName) onConsumed?.(poolName);
 	while (out.length < n) out.push(draw()); // 极端窄区间兜底
 	return out;
 }
 
 /**
  * 有面 + 写了区间时的「每次摇几个面」（阿麦 2026-10-30 定的新语义）：
- * `## 池 1~10` + 20 个面 → 每次摇随机 1~10 个面（不重复，面不够就给全部）。
+ * `## 池 1~10` + 20 个面 → 每次摇随机 1~10 个面（不重复；面不够时自动放回重抽＋提示）。
  * 区间端点取整、至少 1；区间只对「摇几个」生效，不再兼作数字池。
  */
 export function pickCountFromRange(range: NumberRange): number {
